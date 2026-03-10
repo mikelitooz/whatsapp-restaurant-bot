@@ -1,6 +1,5 @@
 [build]
 builder = "nixpacks"
-buildCommand = "npm install --legacy-peer-deps && npm run build && npx prisma generate"
 
 [deploy]
 startCommand = "node dist/main"
