@@ -1,0 +1,232 @@
+{
+    "name": "WhatsApp Restaurant Bot",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "restaurant-bot",
+                "options": {}
+            },
+            "id": "webhook-trigger",
+            "name": "Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2,
+            "position": [
+                240,
+                300
+            ],
+            "webhookId": "restaurant-bot-webhook"
+        },
+        {
+            "parameters": {
+                "jsCode": "// Extract phone number and message from WhatsApp webhook\nconst body = $input.first().json.body || $input.first().json;\n\nlet phoneNumber = '';\nlet messageText = '';\nlet messageType = 'text';\nlet customerName = 'Customer';\n\n// Handle Meta Cloud API format\nif (body.entry) {\n  const entry = body.entry[0];\n  const changes = entry?.changes?.[0];\n  const value = changes?.value;\n  \n  if (value?.messages?.[0]) {\n    const message = value.messages[0];\n    phoneNumber = message.from;\n    messageType = message.type;\n    \n    if (message.type === 'text') {\n      messageText = message.text?.body || '';\n    } else if (message.type === 'interactive') {\n      messageText = message.interactive?.button_reply?.title || \n                    message.interactive?.list_reply?.title || '';\n    }\n    \n    customerName = value.contacts?.[0]?.profile?.name || 'Customer';\n  }\n} else {\n  // Direct format (for testing)\n  phoneNumber = body.phone || body.from || '';\n  messageText = body.message || body.text || '';\n  customerName = body.name || 'Customer';\n}\n\nreturn [{\n  json: {\n    phone_number: phoneNumber,\n    message_text: messageText,\n    message_type: messageType,\n    customer_name: customerName,\n    timestamp: new Date().toISOString()\n  }\n}];"
+            },
+            "id": "extract-message",
+            "name": "Extract Message",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "=https://prolate-dung-roupily.ngrok-free.dev/sessions/{{ $json.phone_number }}",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-session",
+            "name": "Load Session",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "https://prolate-dung-roupily.ngrok-free.dev/menu",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-menu",
+            "name": "Load Menu",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "https://prolate-dung-roupily.ngrok-free.dev/restaurant",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-restaurant",
+            "name": "Load Restaurant",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Combine all data for AI prompt\nconst message = $('Extract Message').first().json;\nconst session = $('Load Session').first().json;\nconst menu = $('Load Menu').first().json;\nconst restaurant = $input.first().json; // Current node input is from Load Restaurant\n\nconst userPrompt = `You are a WhatsApp AI assistant for a restaurant. Be professional, friendly, and helpful.\n\nIMPORTANT: Return ONLY valid JSON, no extra text.\n\nCurrent Session:\n${JSON.stringify(session, null, 2)}\n\nMenu Items:\n${JSON.stringify(menu.items || menu, null, 2)}\n\nRestaurant Info:\n${JSON.stringify(restaurant, null, 2)}\n\nCustomer Phone: ${message.phone_number}\nCustomer Name: ${message.customer_name}\nCustomer Message: ${message.message_text}\n\nRules:\n- Help customers order food\n- Don't invent menu items or prices\n- Ask for quantity if not specified\n- Ask delivery or pickup if not specified\n- Summarize order before confirmation\n\nRespond with ONLY this JSON structure:\n{\n  \"intent\": \"greet|question|add_item|remove_item|show_cart|confirm_order|cancel_order\",\n  \"message\": \"your WhatsApp-friendly reply here\"\n}`;\n\nreturn [{\n  json: {\n    phone_number: message.phone_number,\n    customer_name: message.customer_name,\n    user_message: message.message_text,\n    prompt: userPrompt\n  }\n}];"
+            },
+            "id": "build-context",
+            "name": "Build AI Context",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "promptType": "define",
+                "text": "={{ $json.prompt }}",
+                "options": {
+                    "temperature": 0.3
+                }
+            },
+            "id": "ai-agent",
+            "name": "AI Agent",
+            "type": "@n8n/n8n-nodes-langchain.openAi",
+            "typeVersion": 1.5,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Parse AI response and format final output\nconst aiResponse = $input.first().json.text || '';\nconst context = $('Build AI Context').first().json;\n\nlet parsed;\ntry {\n  let jsonStr = aiResponse;\n  if (jsonStr.includes('```json')) {\n    jsonStr = jsonStr.split('```json')[1].split('```')[0];\n  } else if (jsonStr.includes('```')) {\n    jsonStr = jsonStr.split('```')[1].split('```')[0];\n  }\n  parsed = JSON.parse(jsonStr.trim());\n} catch (e) {\n  parsed = {\n    intent: 'greeting',\n    message: aiResponse || 'Hello! Welcome to our restaurant. How can I help you today?'\n  };\n}\n\nreturn [{\n  json: {\n    success: true,\n    phone_number: context.phone_number,\n    customer_name: context.customer_name,\n    ai_response: parsed.message,\n    intent: parsed.intent\n  }\n}];"
+            },
+            "id": "process-response",
+            "name": "Process Response",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1780,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Message",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Message": {
+            "main": [
+                [
+                    {
+                        "node": "Load Session",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Session": {
+            "main": [
+                [
+                    {
+                        "node": "Load Menu",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Menu": {
+            "main": [
+                [
+                    {
+                        "node": "Load Restaurant",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Restaurant": {
+            "main": [
+                [
+                    {
+                        "node": "Build AI Context",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Build AI Context": {
+            "main": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "AI Agent": {
+            "main": [
+                [
+                    {
+                        "node": "Process Response",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "pinData": {}
+}

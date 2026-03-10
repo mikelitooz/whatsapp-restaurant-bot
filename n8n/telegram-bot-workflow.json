@@ -1,0 +1,414 @@
+{
+    "name": "Telegram Restaurant Bot",
+    "nodes": [
+        {
+            "parameters": {
+                "updates": [
+                    "message"
+                ]
+            },
+            "id": "telegram-trigger",
+            "name": "Telegram Trigger",
+            "type": "n8n-nodes-base.telegramTrigger",
+            "typeVersion": 1.1,
+            "position": [
+                240,
+                300
+            ],
+            "webhookId": "telegram-bot-webhook"
+        },
+        {
+            "parameters": {
+                "jsCode": "const msg = $input.first().json.message || $input.first().json;\nconst chatId = String(msg.chat?.id || msg.from?.id || '');\nconst messageText = msg.text || '';\nconst customerName = msg.from?.first_name || 'Customer';\n\nreturn [{\n  json: {\n    chat_id: chatId,\n    message_text: messageText,\n    customer_name: customerName\n  }\n}];"
+            },
+            "id": "extract-message",
+            "name": "Extract Message",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "=https://prolate-dung-roupily.ngrok-free.dev/sessions/{{ $json.chat_id }}/conversation",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\"role\":\"user\",\"content\":\"{{ $json.message_text }}\"}",
+                "options": {}
+            },
+            "id": "save-user-msg",
+            "name": "Save User Message",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                680,
+                300
+            ],
+            "continueOnFail": true
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "=https://prolate-dung-roupily.ngrok-free.dev/sessions/{{ $('Extract Message').first().json.chat_id }}",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-session",
+            "name": "Load Session",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "https://prolate-dung-roupily.ngrok-free.dev/menu",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-menu",
+            "name": "Load Menu",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "https://prolate-dung-roupily.ngrok-free.dev/restaurant",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "load-restaurant",
+            "name": "Load Restaurant",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "const message = $('Extract Message').first().json;\nconst session = $('Load Session').first().json;\nconst menu = $('Load Menu').first().json;\nconst restaurant = $input.first().json;\n\n// Build conversation history\nlet history = '';\nif (session.conversation_history && session.conversation_history.length > 0) {\n  history = 'CONVERSATION SO FAR:\\n';\n  for (const msg of session.conversation_history) {\n    if (msg.role && msg.content) {\n      history += (msg.role === 'user' ? 'Customer' : 'Bot') + ': ' + msg.content + '\\n';\n    }\n  }\n  history += '---\\n';\n}\n\n// Build cart\nlet cartText = 'EMPTY';\nif (session.cart && session.cart.length > 0) {\n  cartText = session.cart.map(i => i.quantity + 'x ' + i.name + ' (₦' + i.unit_price + ' each)').join(', ');\n  cartText += ' | Subtotal: ₦' + session.cart_subtotal;\n}\n\n// Order type\nlet otText = 'NOT SET';\nif (session.order_type === 'delivery') otText = 'DELIVERY';\nif (session.order_type === 'pickup') otText = 'PICKUP';\n\n// Menu - flatten if grouped\nlet menuItems = [];\nconst rawItems = menu.items || menu;\nif (Array.isArray(rawItems)) {\n  menuItems = rawItems;\n} else {\n  for (const cat of Object.keys(rawItems)) {\n    if (Array.isArray(rawItems[cat])) {\n      menuItems = menuItems.concat(rawItems[cat]);\n    }\n  }\n}\nconst menuText = menuItems.map(i => i.name + ': ₦' + i.price).join(' | ');\n\nconst prompt = 'ROLE: You are the ordering assistant for Tasty Bites restaurant on Telegram.\\n\\n' + history + '\\nNEW MESSAGE FROM ' + message.customer_name + ': \"' + message.message_text + '\"\\n\\nCURRENT STATE:\\n- Cart: ' + cartText + '\\n- Order Type: ' + otText + '\\n- Delivery Fee: ₦' + (restaurant.deliveryFee || 1500) + ' (only for delivery)\\n- Minimum Order: ₦' + (restaurant.minimumOrder || 5000) + '\\n\\nMENU: ' + menuText + '\\n\\nRULES:\\n1. TRUST THE CART STATE ABOVE. That is what has been ordered. Do not count mentions in conversation.\\n2. If Order Type is PICKUP or DELIVERY, it is DECIDED. Never ask again.\\n3. When customer says yes/confirm/nothing else/that is all/no more → show order summary with itemized list and correct total, then say order is placed.\\n4. Keep responses short. Use 1 emoji max.\\n5. All prices in ₦ (Nigerian Naira).\\n\\nYou MUST respond with ONLY valid JSON (no markdown, no code fences):\\n{\"intent\":\"greet|add_item|confirm_order|place_order|show_menu|question\",\"message\":\"your short reply\",\"cart_actions\":[{\"item_name\":\"exact name from menu\",\"quantity\":1}],\"order_type\":\"delivery|pickup|null\"}';\n\nreturn [{\n  json: {\n    chat_id: message.chat_id,\n    customer_name: message.customer_name,\n    user_message: message.message_text,\n    prompt: prompt\n  }\n}];"
+            },
+            "id": "build-context",
+            "name": "Build AI Context",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "promptType": "define",
+                "text": "={{ $json.prompt }}",
+                "options": {
+                    "temperature": 0.2
+                }
+            },
+            "id": "ai-agent",
+            "name": "AI Agent",
+            "type": "@n8n/n8n-nodes-langchain.openAi",
+            "typeVersion": 1.5,
+            "position": [
+                1780,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "const rawInput = $input.first().json;\nconst context = $('Build AI Context').first().json;\n\n// Extract AI text\nlet aiText = '';\nif (rawInput.message && rawInput.message.content) aiText = rawInput.message.content;\nelse if (rawInput.text) aiText = rawInput.text;\nelse if (rawInput.output) aiText = rawInput.output;\nelse if (rawInput.content) aiText = rawInput.content;\nelse aiText = JSON.stringify(rawInput);\n\nlet responseMessage = '';\nlet cartActions = [];\nlet orderType = null;\nlet intent = 'question';\n\ntry {\n  let jsonStr = aiText.trim();\n  if (jsonStr.includes('```json')) jsonStr = jsonStr.split('```json')[1].split('```')[0].trim();\n  else if (jsonStr.includes('```')) jsonStr = jsonStr.split('```')[1].split('```')[0].trim();\n\n  const parsed = JSON.parse(jsonStr);\n  responseMessage = parsed.message || aiText;\n  intent = parsed.intent || 'question';\n  \n  // Handle cart_actions (array) or cart_action (object)\n  if (Array.isArray(parsed.cart_actions)) {\n    cartActions = parsed.cart_actions.filter(a => a.item_name && a.quantity);\n  } else if (parsed.cart_action && parsed.cart_action.action === 'add' && parsed.cart_action.item_name) {\n    cartActions = [{ item_name: parsed.cart_action.item_name, quantity: parsed.cart_action.quantity || 1 }];\n  }\n  \n  orderType = parsed.order_type || null;\n  if (orderType === 'null') orderType = null;\n} catch (e) {\n  responseMessage = aiText || 'Welcome to Tasty Bites! What can I get you?';\n}\n\n// Escape the response message for safe JSON embedding\nconst escapedMessage = responseMessage.replace(/\\\\/g, '\\\\\\\\').replace(/\"/g, '\\\\\"').replace(/\\n/g, '\\\\n');\n\n// Build cart_actions as a JSON array string\nconst cartActionsJson = JSON.stringify(cartActions);\n\n// Determine if this is an order placement\nconst isOrderPlacement = (intent === 'place_order' || intent === 'confirm_order');\n\nreturn [{\n  json: {\n    chat_id: context.chat_id,\n    response_message: responseMessage,\n    escaped_message: escapedMessage,\n    cart_actions_json: cartActionsJson,\n    order_type_value: orderType || 'null',\n    has_cart_actions: cartActions.length > 0,\n    intent: intent,\n    is_order_placement: isOrderPlacement\n  }\n}];"
+            },
+            "id": "process-response",
+            "name": "Process Response",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2000,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "=https://prolate-dung-roupily.ngrok-free.dev/sessions/{{ $json.chat_id }}/process-response",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\"message\":\"{{ $json.escaped_message }}\",\"cart_actions\":{{ $json.cart_actions_json }},\"order_type\":\"{{ $json.order_type_value }}\"}",
+                "options": {}
+            },
+            "id": "save-state",
+            "name": "Save State",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                2220,
+                300
+            ],
+            "continueOnFail": true
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "boolean": [
+                        {
+                            "value1": "={{ $('Process Response').first().json.is_order_placement }}",
+                            "value2": true
+                        }
+                    ]
+                }
+            },
+            "id": "check-order",
+            "name": "Is Order Placed?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                2440,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "=https://prolate-dung-roupily.ngrok-free.dev/orders/place/{{ $('Process Response').first().json.chat_id }}",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "ngrok-skip-browser-warning",
+                            "value": "true"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "create-order",
+            "name": "Create Order",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                2660,
+                200
+            ],
+            "continueOnFail": true
+        },
+        {
+            "parameters": {
+                "chatId": "={{ $('Process Response').first().json.chat_id }}",
+                "text": "={{ $('Process Response').first().json.response_message }}",
+                "additionalFields": {}
+            },
+            "id": "send-telegram",
+            "name": "Send Telegram",
+            "type": "n8n-nodes-base.telegram",
+            "typeVersion": 1.2,
+            "position": [
+                2880,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Telegram Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Message",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Message": {
+            "main": [
+                [
+                    {
+                        "node": "Save User Message",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save User Message": {
+            "main": [
+                [
+                    {
+                        "node": "Load Session",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Session": {
+            "main": [
+                [
+                    {
+                        "node": "Load Menu",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Menu": {
+            "main": [
+                [
+                    {
+                        "node": "Load Restaurant",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Load Restaurant": {
+            "main": [
+                [
+                    {
+                        "node": "Build AI Context",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Build AI Context": {
+            "main": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "AI Agent": {
+            "main": [
+                [
+                    {
+                        "node": "Process Response",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Process Response": {
+            "main": [
+                [
+                    {
+                        "node": "Save State",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save State": {
+            "main": [
+                [
+                    {
+                        "node": "Is Order Placed?",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is Order Placed?": {
+            "main": [
+                [
+                    {
+                        "node": "Create Order",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Send Telegram",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Order": {
+            "main": [
+                [
+                    {
+                        "node": "Send Telegram",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "pinData": {}
+}

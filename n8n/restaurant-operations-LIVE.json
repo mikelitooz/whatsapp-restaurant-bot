@@ -1,0 +1,827 @@
+{
+  "name": "Mr. Olofada - Restaurant Operations",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mrolofada-restaurant-ready",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7b699264-b9b4-4e44-bee2-451fba7b043b",
+      "name": "Webhook - Restaurant Ready",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        -608,
+        112
+      ],
+      "webhookId": "9847e282-ab9f-43c3-8e6b-6947407960b9"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Ready Button Click OR HTTP Trigger - FIXED\nconst webhookData = $input.first().json;\n\nconsole.log('=== WEBHOOK RECEIVED ===');\nconsole.log('Full webhook data:', JSON.stringify(webhookData, null, 2));\n\nlet buttonId = '';\nlet phone = '';\nlet orderId = '';\nlet triggerSource = 'button_click';\n\nconst data = webhookData.body || webhookData;\n\nconsole.log('Processing data:', JSON.stringify(data, null, 2));\n\n// Accept if orderId is present — regardless of whether buttonId or triggerSource exists\nif (data.orderId) {\n  console.log('✅ orderId found directly in payload');\n  orderId = data.orderId;\n  phone = data.phone || '';\n  buttonId = data.buttonId || ('ready_' + orderId);\n  triggerSource = data.triggerSource || 'direct_trigger';\n\n  console.log('Extracted - Order ID:', orderId);\n  console.log('Extracted - Phone:', phone);\n  console.log('Extracted - Trigger Source:', triggerSource);\n\n  return {\n    skip: false,\n    orderId: orderId,\n    buttonId: buttonId,\n    phone: phone,\n    triggerSource: triggerSource,\n    timestamp: new Date().toISOString()\n  };\n}\n\n// Parse 24Manager.ng button click webhook (original logic for WhatsApp button clicks)\ntry {\n  if (data.data?.message?.interactive?.button_reply) {\n    buttonId = data.data.message.interactive.button_reply.id;\n    phone = data.data.from_contact || data.data.message.from_contact;\n    console.log('Format 1 detected (WhatsApp button)');\n  }\n  else if (data.interactive?.button_reply) {\n    buttonId = data.interactive.button_reply.id;\n    phone = data.from || data.sender;\n    console.log('Format 2 detected (WhatsApp button)');\n  }\n  else if (data.button_id) {\n    buttonId = data.button_id;\n    phone = data.from || data.phone;\n    console.log('Format 3 detected (WhatsApp button)');\n  }\n  else if (webhookData.interactive?.button_reply) {\n    buttonId = webhookData.interactive.button_reply.id;\n    phone = webhookData.from || webhookData.phone;\n    console.log('Format 4 detected (WhatsApp button)');\n  }\n} catch (e) {\n  console.error('Parse error:', e);\n}\n\nconsole.log('Extracted buttonId:', buttonId);\nconsole.log('Extracted phone:', phone);\n\nif (!buttonId || !buttonId.startsWith('ready_')) {\n  console.log('❌ Not a ready button, skipping');\n  return {\n    skip: true,\n    reason: 'Not a ready button. Got: ' + buttonId,\n    buttonId: buttonId\n  };\n}\n\norderId = buttonId.replace('ready_', '');\n\nconsole.log('✅ Order ID extracted:', orderId);\n\nreturn {\n  skip: false,\n  orderId: orderId,\n  buttonId: buttonId,\n  phone: phone,\n  triggerSource: triggerSource,\n  timestamp: new Date().toISOString()\n};"
+      },
+      "id": "c27b0cdf-c4e7-44ba-a669-2e3cf2f1a51b",
+      "name": "Parse Ready Button",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "skip-check",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "40c67268-81cd-4ece-ad2f-15aaa3d44ad0",
+      "name": "Should Skip?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"skipped\", reason: $json.reason }) }}",
+        "options": {}
+      },
+      "id": "fc5a2fe3-0d1f-41d8-adf9-18838f3ef157",
+      "name": "Respond Skip",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1GzJiaRIv_PrWDKqnWYjcQ0-9UH_RZDJZSlwTaLUcJiI",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1659879084,
+          "mode": "list",
+          "cachedResultName": "Orders",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1GzJiaRIv_PrWDKqnWYjcQ0-9UH_RZDJZSlwTaLUcJiI/edit#gid=1659879084"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Payment reference ",
+              "lookupValue": "={{ $json.orderId }}"
+            }
+          ]
+        },
+        "options": {
+          "returnAllMatches": "returnFirstMatch"
+        }
+      },
+      "id": "409913bb-e01f-4708-a796-a03fe34e43db",
+      "name": "Get Order Details",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        208
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ZRX2OSDmTeIRKLYn",
+          "name": "Google Sheets account 6"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract order details from Google Sheets\nconst orderData = $input.first().json;\nconst readyData = $('Parse Ready Button').first().json;\n\nconsole.log('=== PREPARING ORDER DATA ===');\nconsole.log('Order ID:', orderData['Order ID']);\n\n// Parse items safely\nlet items = [];\ntry {\n  const itemsStr = orderData['Items '] || orderData['Items'] || '[]';\n  items = JSON.parse(itemsStr);\n  if (!Array.isArray(items)) items = [];\n} catch (e) {\n  console.error('Items parse error:', e);\n  items = [];\n}\n\nreturn {\n  orderId: orderData['Order ID'],\n  phone: orderData['Customer phone '] || orderData['Customer phone'],\n  customerName: orderData['Customer Name '] || orderData['Customer Name'] || 'Customer',\n  items: items,\n  subtotal: parseFloat(orderData['Items total '] || 0),\n  deliveryFee: parseFloat(orderData['Delivery fee'] || 0),\n  total: parseFloat(orderData['Total Amount '] || 0),\n  deliveryMethod: orderData['Delivery Method'] || 'pickup',\n  address: orderData['Delivery Address'] || '',\n  paymentStatus: orderData['Payment status '] || 'Paid',\n  paymentReference: orderData['Payment reference '] || readyData.orderId\n};"
+      },
+      "id": "a6ba9668-c2cd-403c-8795-ac5d03f3726d",
+      "name": "Prepare Order Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        144,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "delivery-check",
+              "leftValue": "={{ $json.deliveryMethod }}",
+              "rightValue": "delivery",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20d0c00d-4fc5-4455-a487-6fd106b30c19",
+      "name": "Is Delivery?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        336,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get token and order data\nconst tokenResponse = $input.first().json;\nconst orderData = $('Prepare Order Data').first().json;\n\nconsole.log('=== PREPARING GLOVO ORDER ===');\n\n// Extract token (your endpoint returns {token: \"...\"})\nconst bearerToken = tokenResponse.token;\n\nif (!bearerToken) {\n  throw new Error('Failed to get Glovo token');\n}\n\n// Restaurant details (Mr. Olofada)\nconst restaurantLat = 6.5244;\nconst restaurantLng = 3.3792;\n\n// Customer delivery location (use real geocoding in production)\nconst customerLat = 6.5300;\nconst customerLng = 3.3850;\n\n// Build PandaGo order\nconst glovoOrder = {\n  sender: {\n    name: \"Mr. Olofada Restaurant\",\n    phone_number: \"+2349120801445\",\n    location: {\n      address: \"Mr. Olofada Restaurant, Lagos\",\n      latitude: restaurantLat,\n      longitude: restaurantLng\n    },\n    notes: `Order #${orderData.orderId} - Ready for pickup`\n  },\n  recipient: {\n    name: orderData.customerName,\n    phone_number: `+${orderData.phone}`,\n    location: {\n      address: orderData.address,\n      latitude: customerLat,\n      longitude: customerLng\n    },\n    notes: \"Please call upon arrival\"\n  },\n  amount: orderData.total,\n  payment_method: \"PAID\",\n  coldbag_needed: false,\n  description: `Food order - ${orderData.items ? orderData.items.length : 0} item(s)`\n};\n\nconsole.log('Glovo order prepared for:', orderData.orderId);\n\nreturn {\n  orderId: orderData.orderId,\n  phone: orderData.phone,\n  customerName: orderData.customerName,\n  total: orderData.total,\n  address: orderData.address,\n  bearerToken,\n  glovoOrder\n};"
+      },
+      "id": "b027889b-0373-416e-9925-ba0b5de8b6f8",
+      "name": "Prepare Glovo Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://pandago-api-sandbox.deliveryhero.io/sg/api/v1/orders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.bearerToken }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.glovoOrder) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "498f3ca5-a961-4263-b336-953cba3fa51c",
+      "name": "Create Glovo Order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        912,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Glovo response - saves Glovo Order ID for status tracking\nconst glovoResponse = $input.first().json;\nconst prepareOrderData = $('Prepare Order Data').first().json;\n\nlet glovoOrderId = '';\nlet glovoStatus = 'pending';\nlet glovoError = '';\n\nif (glovoResponse.id || glovoResponse.order_id) {\n  glovoOrderId = glovoResponse.id || glovoResponse.order_id;\n  glovoStatus = glovoResponse.status || 'created';\n} else if (glovoResponse.error || glovoResponse.message) {\n  glovoError = glovoResponse.error || glovoResponse.message;\n}\n\nconsole.log('=== GLOVO RESPONSE PROCESSED ===');\nconsole.log('Glovo Order ID:', glovoOrderId);\nconsole.log('Status:', glovoStatus);\nconsole.log('Error:', glovoError || 'None');\nconsole.log('Our Order ID:', prepareOrderData.orderId);\n\nreturn {\n  ...prepareOrderData,\n  glovoOrderId: glovoOrderId,\n  glovoStatus: glovoStatus,\n  glovoError: glovoError,\n  glovoResponse: glovoResponse,\n  // Pass sheet lookup key clearly\n  orderSheetReference: prepareOrderData.paymentReference || prepareOrderData.orderId\n};"
+      },
+      "id": "ce3764d2-feb4-4a5a-b161-a618a30a3879",
+      "name": "Process Glovo Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1088,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare customer notification about rider - FIXED\nconst data = $input.first().json;\n\nconsole.log('=== PREPARING CUSTOMER NOTIFICATION ===');\nconsole.log('Phone:', data.phone);\nconsole.log('Address:', data.address);\nconsole.log('Glovo Error:', data.glovoError || 'None');\n\n// Safety check: make sure phone is always present\nconst phone = data.phone || '';\nif (!phone) {\n  console.error('❌ No phone number found in data');\n}\n\nlet customerMessage;\n\nif (data.glovoError) {\n  // Glovo failed, but order is still ready\n  customerMessage = `✅ *Your order is READY!*\n\nOrder #${data.orderId} has been prepared.\n\nWe're arranging delivery for you. You'll be notified when the rider is on the way!\n\n📍 Delivery to: ${data.address}`;\n} else {\n  // Glovo succeeded, rider dispatched\n  customerMessage = `🚴 *Rider Dispatched!*\n\nGreat news! Your order #${data.orderId} is ready and a rider has been dispatched!\n\nYour delicious food is on the way to:\n📍 ${data.address}\n\nTrack your order and contact your rider through the Glovo app.\n\nThank you for choosing Mr. Olofada! 🙏`;\n}\n\nconsole.log('✅ Customer message prepared for phone:', phone);\n\nreturn {\n  ...data,\n  phone: phone,\n  customerMessage: customerMessage\n};"
+      },
+      "id": "a89122ec-7cea-44bd-afe3-dc646cfc66e2",
+      "name": "Prepare Customer Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare pickup notification\nconst data = $('Prepare Order Data').first().json;\n\nconsole.log('=== PICKUP ORDER DETECTED ===');\nconsole.log('Order ID:', data.orderId);\nconsole.log('Customer:', data.customerName);\nconsole.log('Phone:', data.phone);\n\nconst customerMessage = `✅ *Your Order is Ready!*\n\nOrder #${data.orderId}\n\n🏪 *Please come pick up your order!*\n\n📍 Mr. Olofada Restaurant\n123 Restaurant Street, Lagos\n\nShow this message to collect your food.\n\nIf you need directions:\n📞 08124478385\n\nThank you for your patience! 🙏\nEnjoy your meal! 🍛`;\n\nreturn {\n  ...data,\n  customerMessage: customerMessage\n};"
+      },
+      "id": "cbfa86ee-9c57-4e30-835b-53784839fcb3",
+      "name": "Prepare Pickup Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dev.24manager.ng/webhook/mrolofada-send-message",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ phone: $json.phone, message: $json.customerMessage, type: 'text' }) }}",
+        "options": {}
+      },
+      "id": "3bf5166d-bdc6-4541-a749-15cf296bdd83",
+      "name": "Notify Customer - Pickup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1184,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"success\", \"message\": \"Order marked as ready\"}",
+        "options": {}
+      },
+      "id": "52afc372-ad81-4308-b2d0-18ae4f73336c",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        2256,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare restaurant confirmation - FIXED (includes collectedPhone)\nconst data = $('Prepare Order Data').first().json;\n\n// For delivery path, try to get glovo info\nlet glovoOrderId = '';\nlet glovoError = '';\ntry {\n  const deliveryData = $('Prepare Customer Notification').first().json;\n  glovoOrderId = deliveryData.glovoOrderId || '';\n  glovoError = deliveryData.glovoError || '';\n} catch (e) {\n  // Pickup path — no glovo data, that's fine\n}\n\nconsole.log('=== RESTAURANT CONFIRMATION ===');\nconsole.log('Order ID:', data.orderId);\nconsole.log('Customer:', data.customerName);\nconsole.log('WhatsApp Phone:', data.phone);\nconsole.log('Collected Alt Phone:', data.collectedPhone || 'N/A');\nconsole.log('Delivery Method:', data.deliveryMethod);\n\n// Build phone display — show WhatsApp number always\n// If customer gave a different alt phone, show it too so rider can call\nconst phoneDisplay = data.collectedPhone && data.collectedPhone !== data.phone\n  ? `📱 WhatsApp: ${data.phone}\\n📞 Alt Phone: ${data.collectedPhone}`\n  : `📞 ${data.phone}`;\n\nlet restaurantMessage;\n\nif (data.deliveryMethod === 'delivery') {\n  if (glovoError) {\n    restaurantMessage = `⚠️ *Delivery Arrangement Issue*\n\nOrder #${data.orderId}\n\nCustomer notified: Order ready for delivery\n⚠️ Glovo dispatch failed - Manual arrangement needed\n\nCustomer: ${data.customerName}\n${phoneDisplay}\nAddress: ${data.address}\n\nPlease arrange delivery manually.`;\n  } else {\n    restaurantMessage = `✅ *Delivery in Progress*\n\nOrder #${data.orderId}\n\n✓ Customer notified\n✓ Glovo rider dispatched\n\nGlovo ID: ${glovoOrderId}\n\nCustomer: ${data.customerName}\n${phoneDisplay}\nDelivery to: ${data.address}`;\n  }\n} else {\n  restaurantMessage = `✅ *Customer Notified - Pickup*\n\nOrder #${data.orderId}\n\nCustomer notified to come pick up their order.\n\nCustomer: ${data.customerName}\n${phoneDisplay}\n\nReady for collection.`;\n}\n\nreturn {\n  phone: '2349120801445',\n  message: restaurantMessage,\n  type: 'text',\n  instance_id: '697F4640119C6',\n  access_token: '6964c097ebc9a'\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1872,
+        224
+      ],
+      "id": "7dd8b9b1-0da6-43bf-846c-25698ae3cb71",
+      "name": "Prepare Restaurant Confirmation"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dev.24manager.ng/webhook/mrolofada-send-message",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2112,
+        224
+      ],
+      "id": "27a32588-d824-48a9-9eee-fb3633ea6442",
+      "name": "Notify Restaurant"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dev.24manager.ng/webhook/mrolofada-send-message",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ phone: $json.phone, message: $json.customerMessage, type: \"text\" }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1664,
+        48
+      ],
+      "id": "eb9311d2-7bde-4c49-a8fe-8d490062a0c3",
+      "name": "Notify Customer - Rider",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Update Order - Pickup (pass-through + log)\n// We read from Prepare Order Data directly since that has everything we need\nconst data = $('Prepare Order Data').first().json;\n\nconsole.log('=== UPDATE ORDER - PICKUP ===');\nconsole.log('Order ID:', data.orderId);\nconsole.log('Customer:', data.customerName);\nconsole.log('Phone:', data.phone);\nconsole.log('Delivery Method:', data.deliveryMethod);\n\n// Pass the full order data through so the next nodes have everything\nreturn {\n  ...data\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        224
+      ],
+      "id": "67a98e68-c672-4d44-a262-395619d0ee6f",
+      "name": "Update Order - Pickup"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1GzJiaRIv_PrWDKqnWYjcQ0-9UH_RZDJZSlwTaLUcJiI",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1659879084,
+          "mode": "list",
+          "cachedResultName": "Orders",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1GzJiaRIv_PrWDKqnWYjcQ0-9UH_RZDJZSlwTaLUcJiI/edit#gid=1659879084"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Payment reference ": "={{ $json.orderSheetReference }}",
+            "Glovo Order ID": "={{ $json.glovoOrderId }}",
+            "Delivery Status": "=Rider Assigned",
+            "Updated At": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Order ID",
+              "displayName": "Order ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Customer phone ",
+              "displayName": "Customer phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Customer Name ",
+              "displayName": "Customer Name ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Items ",
+              "displayName": "Items ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Quantity",
+              "displayName": "Quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Items total ",
+              "displayName": "Items total ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery fee",
+              "displayName": "Delivery fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total Amount ",
+              "displayName": "Total Amount ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Payment status ",
+              "displayName": "Payment status ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Payment reference ",
+              "displayName": "Payment reference ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery Address",
+              "displayName": "Delivery Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery Method",
+              "displayName": "Delivery Method",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery Status",
+              "displayName": "Delivery Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Glovo Order ID",
+              "displayName": "Glovo Order ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tracking URL",
+              "displayName": "Tracking URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Session Status",
+              "displayName": "Session Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Created At ",
+              "displayName": "Created At ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Updated At",
+              "displayName": "Updated At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "orderId",
+              "displayName": "orderId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "restaurantPhone",
+              "displayName": "restaurantPhone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1296,
+        48
+      ],
+      "id": "3c12725f-07a2-4560-b090-ee7bc9f5b050",
+      "name": "Save Glovo ID to Sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ZRX2OSDmTeIRKLYn",
+          "name": "Google Sheets account 6"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://24manager-production.up.railway.app/orders/glovo/token",
+        "options": {}
+      },
+      "id": "c2f3d80a-5912-4e8d-94bd-267101d08629",
+      "name": "Get Fresh Glovo Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        544,
+        48
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Restaurant Ready": {
+      "main": [
+        [
+          {
+            "node": "Parse Ready Button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Ready Button": {
+      "main": [
+        [
+          {
+            "node": "Should Skip?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Skip?": {
+      "main": [
+        [
+          {
+            "node": "Respond Skip",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Order Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Order Details": {
+      "main": [
+        [
+          {
+            "node": "Prepare Order Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Order Data": {
+      "main": [
+        [
+          {
+            "node": "Is Delivery?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Delivery?": {
+      "main": [
+        [
+          {
+            "node": "Get Fresh Glovo Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Order - Pickup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Glovo Order": {
+      "main": [
+        [
+          {
+            "node": "Create Glovo Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Glovo Order": {
+      "main": [
+        [
+          {
+            "node": "Process Glovo Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Glovo Response": {
+      "main": [
+        [
+          {
+            "node": "Save Glovo ID to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Customer Notification": {
+      "main": [
+        [
+          {
+            "node": "Notify Customer - Rider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Pickup Notification": {
+      "main": [
+        [
+          {
+            "node": "Notify Customer - Pickup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Customer - Pickup": {
+      "main": [
+        [
+          {
+            "node": "Prepare Restaurant Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Restaurant Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Notify Restaurant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Restaurant": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Customer - Rider": {
+      "main": [
+        [
+          {
+            "node": "Prepare Restaurant Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Order - Pickup": {
+      "main": [
+        [
+          {
+            "node": "Prepare Pickup Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Glovo ID to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Fresh Glovo Token": {
+      "main": [
+        [
+          {
+            "node": "Prepare Glovo Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "46d980f2-cd0b-4e58-92cb-d5d08eab3bdc",
+  "meta": {
+    "instanceId": "e51dde09e8fb1c492731ac7e13acd5f09435a0c1a64f5ebeb696d6cb777b4729"
+  },
+  "id": "DidHtZbCEoMPXFZ1",
+  "tags": []
+}

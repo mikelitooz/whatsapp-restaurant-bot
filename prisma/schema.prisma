@@ -1,0 +1,489 @@
+// 24manager — Multi-Tenant SaaS Platform
+// Prisma schema for WhatsApp Restaurant Ordering + Billing Engine
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ADMIN ACCOUNTS
+// ============================================================================
+
+model AdminUser {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String   // bcrypt hashed
+  name      String
+  role      String   @default("admin") // admin, superadmin
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("admin_users")
+}
+
+// ============================================================================
+// TENANT (Multi-Tenancy Core)
+// ============================================================================
+
+model Tenant {
+  id              String   @id @default(cuid())
+  name            String                     // Business name (e.g., "Chicken Republic Lekki")
+  slug            String   @unique           // URL-safe identifier
+  industry        String   @default("fast_food")
+  whatsappNumber  String?  @unique           // BSP phone number for this tenant
+  adminPhone      String                     // Owner's personal WhatsApp
+  email           String?
+  logo            String?
+  isActive        Boolean  @default(true)
+
+  // Relations
+  restaurants     Restaurant[]
+  sessions        Session[]
+  orders          Order[]
+  subscription    Subscription?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("tenants")
+}
+
+// ============================================================================
+// RESTAURANT & MENU
+// ============================================================================
+
+model Restaurant {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  phone           String?
+  email           String?
+  address         String?
+
+  // Operating hours (JSON format: {"mon": {"open": "09:00", "close": "22:00"}, ...})
+  operatingHours  Json?
+
+  // Delivery configuration
+  deliveryAreas   String[] // List of areas/zones
+  deliveryFee     Decimal  @default(0) @db.Decimal(10, 2)
+  minimumOrder    Decimal  @default(0) @db.Decimal(10, 2)
+
+  // Payment rules
+  requiresPrepayment Boolean @default(false)
+  acceptsCash        Boolean @default(true)
+  acceptsCard        Boolean @default(true)
+  acceptsTransfer    Boolean @default(true)
+
+  // Delivery Hero (Glovo/PandaGo) API Credentials
+  glovoClientId      String?
+  glovoKeyId         String?
+  glovoPrivateKey    String?
+  glovoScope         String?
+
+  // Multi-tenancy
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  menuItems       MenuItem[]
+  orders          Order[]
+
+  @@index([tenantId])
+  @@map("restaurants")
+}
+
+model MenuItem {
+  id           String   @id @default(cuid())
+  name         String
+  description  String?
+  price        Decimal  @db.Decimal(10, 2)
+  category     String   // e.g., "Main Dishes", "Drinks", "Desserts", "Sides"
+  imageUrl     String?
+  isAvailable  Boolean  @default(true)
+
+  // For upsell logic
+  isUpsellItem Boolean  @default(false) // Mark drinks/desserts for upselling
+
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([restaurantId])
+  @@index([category])
+  @@index([isAvailable])
+  @@map("menu_items")
+}
+
+// ============================================================================
+// CUSTOMER SESSION
+// ============================================================================
+
+model Session {
+  id              String   @id @default(cuid())
+  phoneNumber     String   // WhatsApp phone number (e.g., "2348012345678")
+
+  // Session state
+  step            String   @default("MAIN_MENU")
+  orderType       OrderType @default(UNKNOWN)
+  deliveryAddress String?
+  deliveryLat     Decimal? @db.Decimal(10, 8)
+  deliveryLng     Decimal? @db.Decimal(11, 8)
+  customerName    String?
+  callingPhone    String?
+  notes           String?
+  riderNote       String?
+
+  // Estimations
+  estimatedFee    Decimal? @db.Decimal(10, 2)
+  estimatedPickup String?
+  estimatedDelivery String?
+
+  // Upsell tracking
+  upsellOffered   Boolean  @default(false)
+
+  // Conversation history for AI context (JSON array of messages)
+  conversationHistory Json?
+
+  // Conversation state
+  lastMessageAt   DateTime @default(now())
+  messageCount    Int      @default(0)
+
+  // Multi-tenancy — same customer can talk to different restaurants
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Cart items (current order being built)
+  cartItems       CartItem[]
+
+  // Historical orders
+  orders          Order[]
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([tenantId, phoneNumber]) // Unique per tenant, not globally
+  @@index([phoneNumber])
+  @@index([lastMessageAt])
+  @@map("sessions")
+}
+
+model CartItem {
+  id         String   @id @default(cuid())
+  quantity   Int      @default(1)
+  notes      String?  // Special instructions (e.g., "no onions")
+
+  sessionId  String
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([sessionId, menuItemId]) // One entry per item per session
+  @@index([sessionId])
+  @@map("cart_items")
+}
+
+// ============================================================================
+// ORDERS
+// ============================================================================
+
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique // Human-readable order number (e.g., "ORD-001")
+
+  // Order type
+  orderType       OrderType
+  deliveryAddress String?
+  customerName    String?
+  customerPhone   String
+  notes           String?
+
+  // Pricing
+  subtotal        Decimal     @db.Decimal(10, 2)
+  deliveryFee     Decimal     @default(0) @db.Decimal(10, 2)
+  total           Decimal     @db.Decimal(10, 2)
+
+  // Status tracking
+  status          OrderStatus @default(PENDING)
+
+  // Timestamps
+  confirmedAt     DateTime?
+  preparingAt     DateTime?
+  readyAt         DateTime?
+  deliveredAt     DateTime?
+  cancelledAt     DateTime?
+
+  // Relations
+  sessionId       String
+  session         Session     @relation(fields: [sessionId], references: [id])
+
+  restaurantId    String
+  restaurant      Restaurant  @relation(fields: [restaurantId], references: [id])
+
+  // Multi-tenancy
+  tenantId        String
+  tenant          Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  items           OrderItem[]
+  payment         Payment?
+
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([tenantId])
+  @@index([sessionId])
+  @@index([restaurantId])
+  @@index([status])
+  @@index([orderNumber])
+  @@map("orders")
+}
+
+model OrderItem {
+  id         String   @id @default(cuid())
+  quantity   Int
+  unitPrice  Decimal  @db.Decimal(10, 2)
+  totalPrice Decimal  @db.Decimal(10, 2)
+  notes      String?
+
+  // Store item name at time of order (in case menu changes)
+  itemName   String
+
+  orderId    String
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+
+  createdAt  DateTime @default(now())
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// ============================================================================
+// ORDER PAYMENTS (per-order Paystack payments for customer food orders)
+// ============================================================================
+
+model Payment {
+  id              String        @id @default(cuid())
+
+  // Payment provider reference
+  provider        String        @default("paystack") // paystack, flutterwave, etc.
+  reference       String        @unique // Paystack reference
+  authorizationUrl String?      // Payment link URL
+
+  // Amount
+  amount          Decimal       @db.Decimal(10, 2)
+  currency        String        @default("NGN")
+
+  // Status
+  status          PaymentStatus @default(PENDING)
+
+  // Metadata
+  paidAt          DateTime?
+  failedAt        DateTime?
+  expiresAt       DateTime?
+
+  // Paystack response data
+  providerResponse Json?
+
+  // Relations
+  orderId         String        @unique
+  order           Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([reference])
+  @@index([status])
+  @@map("payments")
+}
+
+// ============================================================================
+// SAAS BILLING ENGINE (Subscription management for 24manager clients)
+// ============================================================================
+
+model Plan {
+  id              String       @id @default(cuid())
+  name            String                       // "Basic", "Pro", "Enterprise"
+  description     String?
+  defaultPrice    Decimal      @db.Decimal(10, 2) // Amount in NGN
+  billingCycle    BillingCycle @default(MONTHLY)
+  features        Json         @default("[]")  // ["Feature 1", "Feature 2"]
+  isActive        Boolean      @default(true)
+
+  subscriptions   Subscription[]
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                        String             @id @default(cuid())
+
+  // Which tenant is subscribed
+  tenantId                  String             @unique
+  tenant                    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Which plan
+  planId                    String
+  plan                      Plan               @relation(fields: [planId], references: [id])
+
+  // Custom price overrides plan default (negotiated pricing)
+  customPrice               Decimal?           @db.Decimal(10, 2)
+  billingCycle              BillingCycle       @default(MONTHLY)
+  status                    SubscriptionStatus @default(PENDING)
+
+  // Billing dates
+  nextBillingDate           DateTime?
+  lastBilledAt              DateTime?
+
+  // Paystack authorization for recurring charges
+  paystackAuthorizationCode String?
+  paystackCustomerCode      String?
+  paystackEmail             String?            // Email used for Paystack charges
+
+  // Revenue share configuration
+  revenueSharePercentage    Decimal            @default(30) @db.Decimal(5, 2)
+  technicalPartnerId        String?            // Your ID as technical partner
+
+  // Tracking
+  transactions              SubscriptionTransaction[]
+  revenueShareLogs          RevenueShareLog[]
+
+  createdAt                 DateTime           @default(now())
+  updatedAt                 DateTime           @updatedAt
+
+  isProcessingBilling       Boolean            @default(false)
+
+  @@index([status])
+  @@index([nextBillingDate])
+  @@map("subscriptions")
+}
+
+model SubscriptionTransaction {
+  id              String             @id @default(cuid())
+
+  subscriptionId  String
+  subscription    Subscription       @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  amount          Decimal            @db.Decimal(10, 2)
+  status          PaymentStatus      @default(PENDING)
+  paystackRef     String?            @unique  // Idempotency key — prevents double-processing
+  failureReason   String?
+  retryCount      Int                @default(0)
+
+  // Paystack response
+  providerResponse Json?
+
+  createdAt       DateTime           @default(now())
+
+  @@index([subscriptionId])
+  @@index([paystackRef])
+  @@map("subscription_transactions")
+}
+
+model RevenueShareLog {
+  id                String       @id @default(cuid())
+
+  subscriptionId    String
+  subscription      Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  amountCharged     Decimal      @db.Decimal(10, 2)  // Total amount charged to client
+  partnerPercentage Decimal      @db.Decimal(5, 2)   // e.g., 30.00
+  partnerAmount     Decimal      @db.Decimal(10, 2)  // Your 30% cut
+  platformAmount    Decimal      @db.Decimal(10, 2)  // Anderson's 70% cut
+  billingDate       DateTime
+
+  createdAt         DateTime     @default(now())
+
+  @@index([subscriptionId])
+  @@index([billingDate])
+  @@index([createdAt])
+  @@map("revenue_share_logs")
+}
+
+// ============================================================================
+// AUDIT LOG (Tracks all admin changes — protects revenue share transparency)
+// ============================================================================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  action      String   // e.g., "PLAN_PRICE_UPDATED", "SUBSCRIPTION_CANCELLED", "CUSTOM_PRICE_SET"
+  entityType  String   // "Plan", "Subscription", "Tenant"
+  entityId    String
+  tenantId    String?  // If action is specific to a tenant
+  changedBy   String   // Admin user identifier
+  oldValue    Json?
+  newValue    Json?
+
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([tenantId])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum OrderType {
+  DELIVERY
+  PICKUP
+  UNKNOWN
+}
+
+enum OrderStatus {
+  PENDING     // Order created, awaiting confirmation
+  CONFIRMED   // Customer confirmed, awaiting payment (if required)
+  PAID        // Payment received
+  PREPARING   // Kitchen is preparing
+  READY       // Ready for pickup/delivery — triggers "Ready" button notification
+  RIDER_ASSIGNED // Glovo rider assigned
+  PICKED_UP   // Rider picked up order
+  DELIVERED   // Delivered to customer
+  CANCELLED   // Order cancelled
+}
+
+enum PaymentStatus {
+  PENDING     // Awaiting payment
+  PAID        // Payment successful
+  FAILED      // Payment failed
+  EXPIRED     // Payment link expired
+  REFUNDED    // Payment refunded
+}
+
+enum BillingCycle {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  PENDING     // Awaiting first payment
+  ACTIVE      // Subscription is active and billing
+  PAUSED      // Manually paused by admin
+  PAST_DUE    // Payment failed, currently in retry schedule
+  SUSPENDED   // Suspended due to failed payments
+  CANCELLED   // Cancelled
+}
