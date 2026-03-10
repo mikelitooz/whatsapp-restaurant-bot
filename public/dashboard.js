@@ -13,6 +13,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('force-billing-btn').addEventListener('click', triggerBillingRun);
     document.getElementById('add-tenant-btn').addEventListener('click', () => openModal('new-tenant-modal'));
 
+    // Mobile Sidebar Toggle
+    document.getElementById('sidebar-toggle').addEventListener('click', toggleSidebar);
+    document.getElementById('sidebar-backdrop').addEventListener('click', closeSidebar);
+
     // Form and Modal closes
     document.getElementById('onboard-form').addEventListener('submit', submitOnboarding);
     document.getElementById('copy-link-btn').addEventListener('click', copyLink);
@@ -34,6 +38,40 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initial Auth Check
     verifyAuth();
 });
+
+// ==========================================
+// MOBILE SIDEBAR
+// ==========================================
+
+function toggleSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    const isOpen = !sidebar.classList.contains('-translate-x-full');
+
+    if (isOpen) {
+        closeSidebar();
+    } else {
+        sidebar.classList.remove('-translate-x-full', 'hidden');
+        sidebar.classList.add('translate-x-0', 'flex');
+        backdrop.classList.remove('hidden');
+    }
+}
+
+function closeSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    sidebar.classList.add('-translate-x-full');
+    sidebar.classList.remove('translate-x-0', 'flex');
+    backdrop.classList.add('hidden');
+    // Re-add hidden after the transition
+    setTimeout(() => {
+        if (sidebar.classList.contains('-translate-x-full')) {
+            sidebar.classList.add('hidden');
+            // Re-show on desktop
+            sidebar.classList.add('lg:flex');
+        }
+    }, 200);
+}
 
 async function apiCall(endpoint, options = {}) {
     showLoader();
@@ -175,6 +213,9 @@ function switchTab(tabId) {
     if (tabId === 'overview') loadOverview();
     if (tabId === 'tenants') loadTenants();
     if (tabId === 'plans') loadPlans();
+
+    // Auto-close sidebar on mobile after navigation
+    closeSidebar();
 }
 
 // ==========================================
